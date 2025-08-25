@@ -1,0 +1,54 @@
+# 模型文件
+models/
+*.pt
+*.pth
+*.pkl
+*.h5
+
+# 视频文件
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.wmv
+
+# 输出文件夹
+output_videos/
+cropped_img.jpg
+processed_video.avi
+
+# Python缓存
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+
+# 虚拟环境
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE文件
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 环境变量
+.env
+.env.local
+
+# 日志文件
+*.log
+
+# 临时文件
+*.tmp
+*.temp

@@ -1,0 +1,15 @@
+names:
+- ball
+- goalkeeper
+- player
+- referee
+nc: 4
+roboflow:
+  license: CC BY 4.0
+  project: football-player-detect-zjoxy
+  url: https://universe.roboflow.com/alexzaneratto/football-player-detect-zjoxy/dataset/5
+  version: 5
+  workspace: alexzaneratto
+test: ../test/images
+train: football-player-detect-5/train/images
+val: football-player-detect-5/valid/images
