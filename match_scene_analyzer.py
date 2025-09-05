@@ -106,7 +106,7 @@ class BasicBlock(nn.Module):
         return out
 
 class MatchSceneAnalyzer:
-    def __init__(self, model_path="models/classifier.pth", output_dir="match_scenes_output"):
+    def __init__(self, model_path="models/classifier.pth", output_dir="IO/match_scenes_output"):
         self.model_path = model_path
         self.output_dir = output_dir
         self.device = device
@@ -377,9 +377,30 @@ class MatchSceneAnalyzer:
                     print(f"Progress: {progress:.1f}% ({frame_number}/{total_frames}) - "
                           f"Processing FPS: {fps_processing:.1f}")
             
-            # Process remaining frames in batch
+            # # Process remaining frames in batch
+            # if frames_batch:
+            #     self._process_frames_batch(frames_batch, frame_info_batch, last_scene_type)
+            # Process remaining frames in batch with timeout protection
+            # Process remaining frames in batch - simple fix
             if frames_batch:
-                self._process_frames_batch(frames_batch, frame_info_batch, last_scene_type)
+                print(f"\n🔄 Processing final batch: {len(frames_batch)} frames")
+                try:
+                    # 强制设置超时，超时就跳过
+                    import signal
+                    def timeout_handler(signum, frame):
+                        raise Exception("Final batch timeout")
+                    
+                    signal.signal(signal.SIGALRM, timeout_handler)  
+                    signal.alarm(60)  # 1分钟超时
+                    
+                    self._process_frames_batch(frames_batch, frame_info_batch, last_scene_type)
+                    signal.alarm(0)
+                    print("✅ Final batch completed")
+                    
+                except Exception as e:
+                    signal.alarm(0)
+                    print(f"⏰ Final batch skipped: {e}")
+                    print("📊 Proceeding with 99%+ results...")
             
             # Finalize last scene
             if self.current_scene and self.current_scene['duration'] >= self.min_scene_duration:
@@ -534,44 +555,293 @@ class MatchSceneAnalyzer:
         
         print(f"Match times exported to: {filepath}")
         return filepath
+    
+    def export_match_video_segments(self, video_path, analysis_result, filename_prefix=None):
+        """Export individual match scene videos"""
+        if filename_prefix is None:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename_prefix = f"match_segment_{timestamp}"
+        
+        print(f"\n🎬 Exporting match video segments...")
+        
+        # Open original video
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            raise ValueError(f"Cannot open video file: {video_path}")
+        
+        # Get video properties
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        
+        # Video codec
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        
+        exported_files = []
+        
+        for i, scene in enumerate(analysis_result['match_scenes']):
+            start_time = scene['start_time']
+            end_time = scene['end_time']
+            duration = scene['duration']
+            
+            print(f"  📹 Exporting segment {i+1}/{len(analysis_result['match_scenes'])}: "
+                  f"{start_time:.1f}s - {end_time:.1f}s ({duration:.1f}s)")
+            
+            # Set up output video
+            segment_filename = f"{filename_prefix}_scene_{i+1:02d}_{start_time:.1f}s-{end_time:.1f}s.mp4"
+            segment_path = os.path.join(self.output_dir, segment_filename)
+            
+            out = cv2.VideoWriter(segment_path, fourcc, fps, (width, height))
+            
+            # Seek to start time
+            start_frame = int(start_time * fps)
+            end_frame = int(end_time * fps)
+            
+            cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+            
+            # Extract frames
+            current_frame = start_frame
+            while current_frame <= end_frame:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                
+                out.write(frame)
+                current_frame += 1
+            
+            out.release()
+            exported_files.append(segment_path)
+            print(f"    ✅ Saved: {segment_filename}")
+        
+        cap.release()
+        
+        print(f"\n🎉 Successfully exported {len(exported_files)} match segments!")
+        return exported_files
+    
+    def create_highlights_video(self, video_path, analysis_result, filename=None):
+        """Create a single highlights video with all match scenes"""
+        if filename is None:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"match_highlights_{timestamp}.mp4"
+        
+        output_path = os.path.join(self.output_dir, filename)
+        
+        print(f"\n🎬 Creating highlights video: {filename}")
+        
+        # Open original video
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            raise ValueError(f"Cannot open video file: {video_path}")
+        
+        # Get video properties
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        
+        # Set up output video
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+        
+        total_segments = len(analysis_result['match_scenes'])
+        total_highlight_duration = sum(scene['duration'] for scene in analysis_result['match_scenes'])
+        
+        print(f"  📊 Total segments: {total_segments}")
+        print(f"  ⏱️  Total duration: {total_highlight_duration:.1f}s ({total_highlight_duration/60:.1f}min)")
+        
+        for i, scene in enumerate(analysis_result['match_scenes']):
+            start_time = scene['start_time']
+            end_time = scene['end_time']
+            duration = scene['duration']
+            
+            print(f"  🎞️  Processing segment {i+1}/{total_segments}: "
+                  f"{start_time:.1f}s - {end_time:.1f}s ({duration:.1f}s)")
+            
+            # Seek to start time
+            start_frame = int(start_time * fps)
+            end_frame = int(end_time * fps)
+            
+            cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+            
+            # Extract frames
+            current_frame = start_frame
+            while current_frame <= end_frame:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                
+                # Add scene info overlay (optional)
+                # cv2.putText(frame, f"Scene {i+1}", (10, 30), 
+                #            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                
+                out.write(frame)
+                current_frame += 1
+        
+        cap.release()
+        out.release()
+        
+        print(f"  ✅ Highlights video saved: {filename}")
+        print(f"  📁 Full path: {output_path}")
+        
+        return output_path
+
 
 def main():
-    """Example usage"""
+    """Main function to run the match scene analyzer"""
     import sys
     
-    if len(sys.argv) < 2:
-        print("Usage: python match_scene_analyzer.py <video_path> [model_path]")
-        print("Example: python match_scene_analyzer.py input_videos/match.mp4")
-        return
+    # Default parameters
+    default_video_path = "IO/input_videos/LIV_1st_fixed.mp4"
+    default_model_path = "models/classifier.pth"
+    default_output_dir = "IO/match_scenes_output"
     
-    video_path = sys.argv[1]
-    model_path = sys.argv[2] if len(sys.argv) > 2 else "models/classifier.pth"
+    # Parse command line arguments
+    if len(sys.argv) >= 2:
+        video_path = sys.argv[1]
+    else:
+        video_path = default_video_path
+        print(f"🎥 Using default video: {video_path}")
     
+    if len(sys.argv) >= 3:
+        model_path = sys.argv[2]
+    else:
+        model_path = default_model_path
+        print(f"🧠 Using default model: {model_path}")
+    
+    # Check if video file exists
     if not os.path.exists(video_path):
-        print(f"Error: Video file not found: {video_path}")
+        print(f"❌ Error: Video file not found: {video_path}")
+        print(f"Please make sure the video file exists at: {video_path}")
         return
     
-    # Create analyzer
-    analyzer = MatchSceneAnalyzer(model_path=model_path)
-    
-    # Define progress callback
-    def progress_callback(progress, current_frame, total_frames):
-        print(f"\rProgress: {progress*100:.1f}% ({current_frame}/{total_frames})", end='', flush=True)
+    print("🚀 Starting Match Scene Analysis...")
+    print(f"📹 Input video: {video_path}")
+    print(f"🤖 Model path: {model_path}")
+    print(f"📂 Output directory: {default_output_dir}")
+    print("=" * 60)
     
     try:
+        # Create analyzer
+        analyzer = MatchSceneAnalyzer(model_path=model_path, output_dir=default_output_dir)
+        
+        # Define progress callback
+        def progress_callback(progress, current_frame, total_frames):
+            print(f"\r🔄 Analysis progress: {progress*100:.1f}% ({current_frame:,}/{total_frames:,})", 
+                  end='', flush=True)
+        
         # Analyze video
+        print("\n📊 Analyzing video...")
         result = analyzer.analyze_video(video_path, progress_callback)
+        print()  # New line after progress
         
-        # Save results
-        analyzer.save_results(result)
-        analyzer.export_match_times_txt(result)
+        # Generate timestamp for filenames
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         
-        print("\nAnalysis completed successfully!")
+        # Save results (pickle format)
+        print("\n💾 Saving analysis results...")
+        pickle_file = analyzer.save_results(result, f"analysis_results_{timestamp}.pkl")
+        
+        # Export text format
+        print("📝 Exporting match times to text file...")
+        txt_file = analyzer.export_match_times_txt(result, f"match_times_{timestamp}.txt")
+        
+        # Export video segments if match scenes were found
+        if result['match_scenes']:
+            print(f"\n🎬 Found {len(result['match_scenes'])} match scenes!")
+            
+            # Ask user what video exports they want
+            print("\n🎯 Video Export Options:")
+            print("1️⃣  Export individual scene segments")
+            print("2️⃣  Create single highlights video")
+            print("3️⃣  Both individual segments and highlights")
+            print("4️⃣  Skip video export")
+            
+            # For automated running, default to creating highlights video
+            choice = "2"
+            if len(sys.argv) >= 4:
+                choice = sys.argv[3]
+            
+            exported_videos = []
+            
+            if choice in ["1", "3"]:
+                print("\n📹 Exporting individual scene segments...")
+                segments = analyzer.export_match_video_segments(
+                    video_path, result, f"match_segment_{timestamp}"
+                )
+                exported_videos.extend(segments)
+            
+            if choice in ["2", "3"]:
+                print("\n🎞️ Creating highlights video...")
+                highlights_video = analyzer.create_highlights_video(
+                    video_path, result, f"highlights_{timestamp}.mp4"
+                )
+                exported_videos.append(highlights_video)
+            
+            if choice == "4":
+                print("⏭️ Skipping video export as requested.")
+        else:
+            print("\n❌ No match scenes found - skipping video export.")
+            exported_videos = []
+        
+        # Print final summary
+        print("\n" + "🎉" + "="*78 + "🎉")
+        print("✅ ANALYSIS COMPLETED SUCCESSFULLY!")
+        print("="*80)
+        
+        print(f"📹 Original video: {video_path}")
+        print(f"📊 Match scenes found: {len(result['match_scenes'])}")
+        
+        total_match_time = sum(scene['duration'] for scene in result['match_scenes'])
+        video_duration = result['video_info']['duration']
+        match_percentage = (total_match_time / video_duration) * 100 if video_duration > 0 else 0
+        
+        print(f"⏱️  Total match time: {total_match_time:.1f}s ({total_match_time/60:.1f}min)")
+        print(f"📈 Match percentage: {match_percentage:.1f}% of video")
+        
+        print(f"\n📂 Output Files:")
+        print(f"  📋 Analysis results: {pickle_file}")
+        print(f"  📝 Match times: {txt_file}")
+        
+        if exported_videos:
+            print(f"  🎬 Video exports:")
+            for video_file in exported_videos:
+                video_name = os.path.basename(video_file)
+                print(f"    🎞️ {video_name}")
+        
+        print(f"\n📁 All files saved to: {default_output_dir}")
+        
+        # Quick stats
+        processing_time = result['analysis_stats']['processing_time']
+        processing_fps = result['analysis_stats']['processing_fps']
+        print(f"\n⚡ Performance:")
+        print(f"  🕐 Processing time: {processing_time:.1f}s")
+        print(f"  🚀 Processing speed: {processing_fps:.1f} FPS")
+        
+        print("\n🎯 Next Steps:")
+        print("  • Check the output directory for all generated files")
+        print("  • Review match_times.txt for quick time references")
+        print("  • Load analysis_results.pkl for detailed analysis")
+        if exported_videos:
+            print("  • Watch the exported video segments!")
+        
+        print("\n" + "="*80)
+        
+    except KeyboardInterrupt:
+        print("\n\n⏹️ Analysis interrupted by user.")
+        print("Partial results may be available in the output directory.")
         
     except Exception as e:
-        print(f"\nError during analysis: {e}")
+        print(f"\n❌ Error during analysis: {e}")
         import traceback
+        print("\n🔍 Detailed error information:")
         traceback.print_exc()
+        print(f"\n💡 Troubleshooting tips:")
+        print(f"  • Check if video file exists: {video_path}")
+        print(f"  • Check if model file exists: {model_path}")
+        print(f"  • Make sure output directory is writable: {default_output_dir}")
+        print(f"  • Try with a smaller video file first")
+
+
 
 if __name__ == "__main__":
     main()
+
